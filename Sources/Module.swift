@@ -12,6 +12,15 @@ protocol NotchModule {
     func trailing() -> AnyView
     /// The panel shown when the notch is open (about 580 x 108pt).
     func panel() -> AnyView
+    /// Optional: a data source to credit in the panel's top bar.
+    var credit: (text: String, url: URL)? { get }
+    /// Optional: called once when the app starts, for timers or downloads.
+    func start()
+}
+
+extension NotchModule {
+    var credit: (text: String, url: URL)? { nil }
+    func start() {}
 }
 
 let allModules: [NotchModule] = [

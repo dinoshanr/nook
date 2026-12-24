@@ -104,6 +104,10 @@ struct NotchView: View {
                     Text(module.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.8))
                 }
                 Spacer()
+                if let c = module.credit {
+                    Link(c.text, destination: c.url).font(.system(size: 11)).foregroundStyle(.white.opacity(0.55))
+                        .padding(.trailing, 10)
+                }
                 LoginSwitch()
                 Button { NSApp.terminate(nil) } label: {
                     Image(systemName: "power").foregroundStyle(.white.opacity(0.5)).frame(width: 26, height: 24).contentShape(Rectangle())
@@ -153,6 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let i = CommandLine.arguments.firstIndex(of: "--uitest") {
             return runUITest(self, saveTo: CommandLine.arguments[i + 1])
         }
+        allModules.forEach { $0.start() }
         // React as the pointer moves; the timer covers the delay before closing.
         if let m = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] _ in self?.track() }) { monitors.append(m) }
         let t = Timer(timeInterval: 0.07, repeats: true) { [weak self] _ in self?.track() }

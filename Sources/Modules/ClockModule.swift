@@ -122,29 +122,44 @@ final class ClockStore: ObservableObject {
 
 struct ClockModule: NotchModule {
     let id = "clock", title = "World clock", icon = "globe"
-    let store = ClockStore(defaults: CommandLine.arguments.contains("--uitest")
-        ? UserDefaults(suiteName: "notch.uitest")! : .standard)
-    func leading() -> AnyView { AnyView(ClockWing(store: store, showsTime: false)) }
-    func trailing() -> AnyView { AnyView(ClockWing(store: store, showsTime: true)) }
-    func panel() -> AnyView { AnyView(ClockPanel(store: store)) }
+    let store: ClockStore, weather: WeatherStore
+    let credit: (text: String, url: URL)? = ("Weather by Open-Meteo.com", URL(string: "https://open-meteo.com/")!)
+    init() {
+        let d = CommandLine.arguments.contains("--uitest") ? UserDefaults(suiteName: "notch.uitest")! : .standard
+        store = ClockStore(defaults: d)
+        weather = WeatherStore(defaults: d)
+    }
+    func start() { weather.start(with: store) }
+    func leading() -> AnyView { AnyView(ClockWing(store: store, weather: weather, showsTime: false)) }
+    func trailing() -> AnyView { AnyView(ClockWing(store: store, weather: weather, showsTime: true)) }
+    func panel() -> AnyView { AnyView(ClockPanel(store: store, weather: weather)) }
 }
 
 private struct ClockWing: View {
     @ObservedObject var store: ClockStore
+    @ObservedObject var weather: WeatherStore
     let showsTime: Bool
     var body: some View {
         TimelineView(.everyMinute) { t in
             let c = store.pinnedCity ?? ClockStore.home   // never leave the notch blank
-                Text(showsTime ? ClockMath.time(t.date, c.timeZone) : c.name)
-                    .font(.system(size: 11, weight: .semibold, design: .rounded)).monospacedDigit()
-                    .foregroundStyle(showsTime ? .white : .white.opacity(0.65))
-                    .lineLimit(1)
+            HStack(spacing: 5) {
+                if showsTime {
+                    Text(ClockMath.time(t.date, c.timeZone)).foregroundStyle(.white)
+                } else {
+                    Text(c.name).foregroundStyle(.white.opacity(0.65))
+                    if let w = weather.weather(for: c, at: Date()) {
+                        Text(w.temperature).foregroundStyle(.white).accessibilityLabel("\(w.temperature), \(w.look.name)")
+                    }
+                }
+            }
+            .font(.system(size: 11, weight: .semibold, design: .rounded)).monospacedDigit().lineLimit(1)
         }
     }
 }
 
 struct ClockPanel: View {
     @ObservedObject var store: ClockStore
+    @ObservedObject var weather: WeatherStore
     @EnvironmentObject var notch: NotchState
     @FocusState private var focused: Bool
 
@@ -156,7 +171,7 @@ struct ClockPanel: View {
             if !on { store.query = "" }
             focused = on
         }
-        .onChange(of: notch.isOpen) { _, open in if !open { store.forgetRemoved() } }
+        .onChange(of: notch.isOpen) { _, open in if open { weather.refreshIfNeeded() } else { store.forgetRemoved() } }
     }
 
     private var cards: some View {
@@ -165,7 +180,7 @@ struct ClockPanel: View {
                 HStack(spacing: 10) {
                     ForEach(store.cities) { c in
                         if store.removed?.index == store.cities.firstIndex(of: c) { undoCard }
-                        CityCard(city: c, date: t.date, pinned: store.pinnedCity == c,
+                        CityCard(city: c, date: t.date, weather: weather.weather(for: c, at: Date()), pinned: store.pinnedCity == c,
                                  pin: { store.pinned = c.id }, remove: { store.remove(c) })
                     }
                     if let gone = store.removed, gone.index >= store.cities.count { undoCard }
@@ -244,7 +259,7 @@ struct ClockPanel: View {
 }
 
 private struct CityCard: View {
-    let city: City, date: Date, pinned: Bool
+    let city: City, date: Date, weather: Weather?, pinned: Bool
     let pin: () -> Void, remove: () -> Void
     @State private var hover = false
 
@@ -253,22 +268,32 @@ private struct CityCard: View {
         Button(action: pin) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
-                    Image(systemName: h >= 6 && h < 19 ? "sun.max.fill" : "moon.fill").font(.system(size: 10))
-                    Text(city.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                    Text(city.name).font(.system(size: 12, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                    if let w = weather {
+                        Spacer(minLength: 2)
+                        Text(w.temperature).font(.system(size: 12, weight: .semibold, design: .rounded)).monospacedDigit()
+                            .fixedSize().opacity(hover ? 0 : 1)   // the remove button goes here
+                    }
                 }
                 Spacer()
                 Text(ClockMath.time(date, city.timeZone))
                     .font(.system(size: 23, weight: .semibold, design: .rounded)).monospacedDigit()
                     .lineLimit(1).minimumScaleFactor(0.7)
-                Text(ClockMath.detail(date, city.timeZone)).font(.system(size: 11)).opacity(0.85).lineLimit(1)
+                HStack(spacing: 4) {
+                    Text(ClockMath.detail(date, city.timeZone)).font(.system(size: 11)).opacity(0.85)
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                    Spacer(minLength: 0)
+                    Image(systemName: weather?.look.icon ?? (h >= 6 && h < 19 ? "sun.max.fill" : "moon.fill"))
+                        .font(.system(size: 13)).accessibilityLabel(weather?.look.name ?? "")
+                }
             }
             .foregroundStyle(.white).padding(12).frame(width: 138, height: 108, alignment: .leading)
-            .background(LinearGradient(colors: Self.sky(h), startPoint: .top, endPoint: .bottom),
+            .background(LinearGradient(colors: Self.sky(h, gloom: weather?.gloom ?? 0), startPoint: .top, endPoint: .bottom),
                         in: RoundedRectangle(cornerRadius: 16))
             .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(pinned ? 0.75 : 0), lineWidth: 1.5))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).help("Show \(city.name) beside the notch")
+        .buttonStyle(.plain).help((weather.map { "\($0.look.name), \($0.temperature). " } ?? "") + "Click to show \(city.name) beside the notch")
         .overlay(alignment: .topTrailing) {
             if hover {
                 Button(action: remove) {
@@ -280,9 +305,13 @@ private struct CityCard: View {
         .onHover { hover = $0 }
     }
 
-    /// Card color follows the sky at that city's local hour.
-    static func sky(_ h: Double) -> [Color] {
-        func c(_ r: Double, _ g: Double, _ b: Double) -> Color { Color(red: r, green: g, blue: b) }
+    /// Card color follows the sky at that city's local hour, grayer in bad weather.
+    static func sky(_ h: Double, gloom: Double) -> [Color] {
+        func c(_ r: Double, _ g: Double, _ b: Double) -> Color {
+            let gray = (r + g + b) / 3 * 0.9
+            func mix(_ v: Double) -> Double { v + (gray - v) * gloom }
+            return Color(red: mix(r), green: mix(g), blue: mix(b) + 0.05 * gloom)
+        }
         switch h {
         case 5..<8:   return [c(0.27, 0.30, 0.55), c(0.78, 0.42, 0.36)]
         case 8..<17:  return [c(0.10, 0.38, 0.70), c(0.20, 0.50, 0.76)]

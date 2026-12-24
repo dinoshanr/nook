@@ -29,6 +29,22 @@ func runSelfTest() -> Int32 {
     let u = ClockStore(defaults: d), before = u.cities, pin = u.pinnedCity!
     u.pinned = pin.id; u.remove(pin); u.undoRemove()
     check("Undo restores order and pin", u.cities == before && u.pinnedCity == pin)
+    let now = Date()
+    func json(_ t: Double, _ c: Int) -> String { "{\"current\":{\"temperature_2m\":\(t),\"weather_code\":\(c),\"is_day\":1}}" }
+    let one = try? OpenMeteo.parse(Data(json(28.2, 0).utf8), at: now)
+    let two = try? OpenMeteo.parse(Data("[\(json(28.2, 0)),\(json(-4, 71))]".utf8), at: now)
+    check("Reads weather for one city", one?.count == 1 && one?[0].celsius == 28.2)
+    check("Reads weather for several cities", two?.count == 2 && two?[1].look.name == "Snow")
+    check("Broken weather reply is rejected", (try? OpenMeteo.parse(Data("{}".utf8), at: now)) == nil)
+    let london = City(name: "London", zone: "Europe/London")
+    let ontario = OpenMeteo.Hit(latitude: 43, longitude: -81, timezone: "America/Toronto", population: 99_999_999)
+    let england = OpenMeteo.Hit(latitude: 51.5, longitude: -0.1, timezone: "Europe/London", population: 8_961_989)
+    check("Picks London in England, not Ontario", OpenMeteo.choose([ontario, england], for: london)?.lat == 51.5)
+    check("No weather beats the wrong city", OpenMeteo.choose([ontario], for: london) == nil)
+    let ws = WeatherStore(defaults: d)
+    ws.byCity[london.id] = one![0]
+    check("Recent weather shows", ws.weather(for: london, at: now.addingTimeInterval(2 * 3600)) != nil)
+    check("Old weather is hidden", ws.weather(for: london, at: now.addingTimeInterval(4 * 3600)) == nil)
     d.removePersistentDomain(forName: suite)
     return failed
 }
@@ -44,4 +60,16 @@ func runLoginTest() -> Int32 {
     let restored = login.isOn == before
     print(restored ? "PASS" : "FAIL", "setting put back")
     return flipped && restored ? 0 : 1
+}
+
+/// Asks the real service about a few cities.
+func runWeatherTest() -> Never {
+    Task {
+        let list = ["mumbai", "washington dc", "san francisco", "reykjavik"].compactMap { CityIndex.search($0).first }
+        let (_, w) = await WeatherStore.load(list, known: [:])
+        for c in list { print(w[c.id] == nil ? "FAIL" : "PASS", c.name, w[c.id].map { "\($0.temperature) \($0.look.name)" } ?? "no weather") }
+        exit(w.count == list.count ? 0 : 1)
+    }
+    RunLoop.main.run()
+    exit(1)
 }

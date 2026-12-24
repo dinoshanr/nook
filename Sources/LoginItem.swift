@@ -31,6 +31,7 @@ final class LoginItem: ObservableObject {
 
 struct LoginSwitch: View {
     @StateObject private var login = LoginItem()
+    @EnvironmentObject private var notch: NotchState
     var body: some View {
         HStack(spacing: 6) {
             if let p = login.problem { Text(p).foregroundStyle(.orange) }
@@ -39,6 +40,6 @@ struct LoginSwitch: View {
                 .foregroundStyle(.white.opacity(0.7))
         }
         .font(.system(size: 11)).lineLimit(1).fixedSize()
-        .onAppear { login.refresh() }
+        .onChange(of: notch.isOpen) { _, open in if open { login.refresh() } }
     }
 }

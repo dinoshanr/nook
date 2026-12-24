@@ -5,7 +5,6 @@ struct City: Codable, Identifiable, Equatable {
     var zone: String
     var id: String { name + "|" + zone }
     var timeZone: TimeZone { TimeZone(identifier: zone) ?? .current }
-    var short: String { String(name.filter(\.isLetter).prefix(3)).uppercased() }
 }
 
 enum ClockMath {
@@ -136,10 +135,10 @@ private struct ClockWing: View {
     var body: some View {
         TimelineView(.everyMinute) { t in
             let c = store.pinnedCity ?? ClockStore.home   // never leave the notch blank
-                Text(showsTime ? ClockMath.time(t.date, c.timeZone) : c.short)
+                Text(showsTime ? ClockMath.time(t.date, c.timeZone) : c.name)
                     .font(.system(size: 11, weight: .semibold, design: .rounded)).monospacedDigit()
                     .foregroundStyle(showsTime ? .white : .white.opacity(0.65))
-                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .lineLimit(1)
         }
     }
 }

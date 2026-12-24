@@ -6,18 +6,49 @@ final class NotchState: ObservableObject {
     @Published var editing = false        // keeps the notch open while typing
     @Published var tab = 0
     @Published var notch = CGSize(width: 185, height: 32)
-    static let wing: CGFloat = 62
+    /// Space beside the closed notch, sized to fit what the module shows there.
+    @Published var leading: CGFloat = 62
+    @Published var trailing: CGFloat = 62
     static let open = CGSize(width: 620, height: 172)
-    var closed: CGSize { CGSize(width: notch.width + Self.wing * 2, height: notch.height) }
-    var size: CGSize { isOpen ? Self.open : closed }
+    static func wing(_ content: CGFloat) -> CGFloat { min(max(content + 24, 40), 190) }
+    var outline: NotchOutline {
+        NotchOutline(progress: isOpen ? 1 : 0, notch: notch, leading: leading, trailing: trailing)
+    }
 }
 
+/// The black shape, from closed (progress 0) to open (progress 1).
 /// Flat at the top so it merges with the bezel, rounded at the bottom.
-struct NotchShape: Shape {
-    var radius: CGFloat
-    var animatableData: CGFloat { get { radius } set { radius = newValue } }
+struct NotchOutline: Shape {
+    var progress: CGFloat
+    var notch: CGSize, leading: CGFloat, trailing: CGFloat
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue; FrameTrace.mark(newValue) }
+    }
+    func rect(in r: CGRect) -> CGRect {
+        func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * progress }
+        let left = mix(r.midX - notch.width / 2 - leading, r.minX)
+        let right = mix(r.midX + notch.width / 2 + trailing, r.maxX)
+        return CGRect(x: left, y: r.minY, width: right - left, height: mix(notch.height, r.height))
+    }
     func path(in r: CGRect) -> Path {
-        UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius, style: .continuous).path(in: r)
+        let radius = 10 + 18 * min(max(progress, 0), 1)
+        return UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius, style: .continuous)
+            .path(in: rect(in: r))
+    }
+}
+
+/// Fades and scales content from the same progress as the outline, so the
+/// two can never drift apart, even when the pointer leaves halfway through.
+struct Reveal: ViewModifier, Animatable {
+    var progress: CGFloat
+    let from: CGFloat, to: CGFloat      // hidden at `from`, fully shown at `to`
+    var scale: CGFloat = 1              // size when hidden
+    var animatableData: CGFloat { get { progress } set { progress = newValue } }
+    func body(content: Content) -> some View {
+        let t = min(max((progress - from) / (to - from), 0), 1)
+        let eased = t * t * (3 - 2 * t)
+        content.scaleEffect(scale + (1 - scale) * eased, anchor: .top).opacity(eased)
     }
 }
 
@@ -27,36 +58,36 @@ struct NotchView: View {
     var module: NotchModule { allModules[state.tab] }
 
     var body: some View {
-        // Only the black shape changes size. The content sits still at its final
-        // position, pinned to the top, and is uncovered as the shape grows.
-        NotchShape(radius: state.isOpen ? 28 : 10).fill(.black)
-            .frame(width: state.size.width, height: state.size.height)
-            .overlay(alignment: .top) {
-                ZStack(alignment: .top) {
-                    if state.isOpen { opened.transition(fade(inAfter: 0.10)) }
-                    else { closed.transition(fade(inAfter: 0.20)) }
-                }.fixedSize()
-            }
-            .clipShape(NotchShape(radius: state.isOpen ? 28 : 10))
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            // No bounce: the open panel fills its window, so overshoot would be cut off.
-            .animation(reduceMotion ? nil : .smooth(duration: state.isOpen ? 0.38 : 0.30), value: state.isOpen)
+        // Both layers always exist at their final size. Opening only moves the
+        // outline and fades between them, so nothing is built or laid out mid-motion.
+        let p: CGFloat = state.isOpen ? 1 : 0
+        ZStack(alignment: .top) {
+            Color.black
+            closed.modifier(Reveal(progress: p, from: 0.3, to: 0))
+                .allowsHitTesting(!state.isOpen).accessibilityHidden(state.isOpen)
+            opened.modifier(Reveal(progress: p, from: 0.25, to: 0.9, scale: 0.92))
+                .allowsHitTesting(state.isOpen).accessibilityHidden(!state.isOpen)
+        }
+        .frame(width: NotchState.open.width, height: NotchState.open.height)
+        .clipShape(state.outline)
+        // No bounce: the open panel fills its window, so overshoot would be cut off.
+        // A spring keeps its speed if it is reversed partway.
+        .animation(reduceMotion ? nil : .spring(duration: state.isOpen ? 0.42 : 0.36, bounce: 0), value: state.isOpen)
         .environment(\.colorScheme, .dark)
-    }
-
-    /// Old content leaves quickly, new content arrives once there is room for it.
-    private func fade(inAfter delay: Double) -> AnyTransition {
-        if reduceMotion { return .identity }
-        return .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.18).delay(delay)),
-                           removal: .opacity.animation(.easeOut(duration: 0.08)))
     }
 
     private var closed: some View {
         HStack(spacing: 0) {
-            module.leading().frame(width: NotchState.wing)
-            Spacer(minLength: state.notch.width)
-            module.trailing().frame(width: NotchState.wing)
-        }.frame(width: state.closed.width, height: state.notch.height)
+            module.leading().fixedSize()
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { state.leading = NotchState.wing($0) }
+                .frame(width: state.leading)
+            Color.clear.frame(width: state.notch.width)
+            module.trailing().fixedSize()
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { state.trailing = NotchState.wing($0) }
+                .frame(width: state.trailing)
+        }
+        .frame(height: state.notch.height)
+        .offset(x: (state.trailing - state.leading) / 2)   // keep the gap over the notch
     }
 
     private var opened: some View {
@@ -122,6 +153,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let i = CommandLine.arguments.firstIndex(of: "--uitest") {
             return runUITest(self, saveTo: CommandLine.arguments[i + 1])
         }
+        // React as the pointer moves; the timer covers the delay before closing.
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] _ in self?.track() }) { monitors.append(m) }
         let t = Timer(timeInterval: 0.07, repeats: true) { [weak self] _ in self?.track() }
         t.tolerance = 0.03
         RunLoop.main.add(t, forMode: .common)
@@ -146,8 +179,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The window is always full size, but clicks pass through unless the
     /// pointer is over the part that is drawn.
     func track(at p: NSPoint = NSEvent.mouseLocation) {
-        let f = panel.frame, s = state.size
-        let hot = NSRect(x: f.midX - s.width / 2, y: f.maxY - s.height, width: s.width, height: s.height + 2)
+        let f = panel.frame
+        let shape = state.outline.rect(in: CGRect(origin: .zero, size: f.size))
+        let hot = NSRect(x: f.minX + shape.minX, y: f.maxY - shape.height, width: shape.width, height: shape.height + 2)
         let inside = hot.contains(p)
         if panel.ignoresMouseEvents == inside { panel.ignoresMouseEvents = !inside }
         if inside || keepOpen {

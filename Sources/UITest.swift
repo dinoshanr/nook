@@ -20,6 +20,12 @@ func runUITest(_ app: AppDelegate, saveTo dir: String) {
         print("window", f, "screen", screen, "notch", s.notch)
         check("Window touches the top edge, centered", f.maxY == screen.maxY && f.midX == screen.midX)
         app.track(at: away); wait(0.5); snap("closed")
+        let was = store.pinned
+        store.pinned = store.cities[3].id; wait(0.3); snap("closed-mumbai")
+        let sf = CityIndex.search("san francisco")[0], list = store.cities
+        store.cities.append(sf); store.pinned = sf.id; wait(0.3); snap("closed-sf")
+        check("Long city name fits beside the notch", s.leading > 90 && s.leading < 190)
+        store.cities = list; store.pinned = was; wait(0.3)
         check("Closed: clicks pass through", app.panel.ignoresMouseEvents && !s.isOpen)
         app.track(at: NSPoint(x: f.minX + 20, y: f.minY + 20))
         check("Empty area under closed notch does not open it", !s.isOpen)
@@ -40,6 +46,16 @@ func runUITest(_ app: AppDelegate, saveTo dir: String) {
         for i in 1...4 { wait(0.05); snap("out\(i)") }
         wait(0.5); snap("closed-again")
         check("Closes after leaving", !s.isOpen && app.panel.ignoresMouseEvents)
+        // Same moves again without pictures, which would slow the frames down.
+        for _ in 1...3 {
+            for (name, p) in [("open", notch), ("close", away)] {
+                if name == "close" { app.track(at: p); wait(0.3) }
+                FrameTrace.frames = []; FrameTrace.on = true
+                let start = CACurrentMediaTime()
+                app.track(at: p); wait(0.8)
+                FrameTrace.on = false; FrameTrace.report(name, since: start)
+            }
+        }
         exit(failed)
     }
 }
